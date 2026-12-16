@@ -1,0 +1,22 @@
+# Secrets — never commit real keys
+.env
+.env.*
+!.env.example
+
+# Local task queue data
+tasks.json
+.paihuotai/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

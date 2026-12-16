@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paihuotai"
+version = "0.1.0"
+description = "派活台：把任务自动分派给 Gemini / DeepSeek / 豆包的多模型调度 CLI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "guoguozz" }]
+keywords = ["llm", "agent", "dispatcher", "gemini", "deepseek", "doubao"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Console",
+]
+
+[project.scripts]
+paihuotai = "paihuotai.cli:main"
+
+[tool.setuptools]
+packages = ["paihuotai"]
