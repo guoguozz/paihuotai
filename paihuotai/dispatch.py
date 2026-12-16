@@ -58,15 +58,35 @@ def assign(task: str, to: str = "auto", tier: str = "fast") -> Assignment:
         return Assignment(to, f"点名指派给 {DISPLAY_NAMES[to]}（{ROLES[to]}）")
 
     text = task.lower()
+    negations = ("不是", "不要", "无需", "不用", "别", "not ", "no ")
     scores: dict[str, list[str]] = {}
+    weights: dict[str, float] = {}
     for provider, words in KEYWORDS.items():
-        hits = [w for w in words if w.lower() in text]
+        hits = []
+        for word in words:
+            idx = text.find(word.lower())
+            if idx < 0:
+                continue
+            # Skip negated mentions like “这不是代码问题”.
+            window = text[max(0, idx - 4):idx]
+            if any(neg in window for neg in negations):
+                continue
+            hits.append(word)
         if hits:
             scores[provider] = hits
+            weights[provider] = float(len(hits))
+
+    # Strong structural signals (suggested by DeepSeek's design review).
+    if "```" in task or "traceback" in text or "exception" in text:
+        scores.setdefault("deepseek", []).append("代码块/报错堆栈")
+        weights["deepseek"] = weights.get("deepseek", 0) + 3
+    if len(task) >= 800:
+        scores.setdefault("gemini", []).append("长文本")
+        weights["gemini"] = weights.get("gemini", 0) + 1
 
     if scores:
-        # Highest hit count wins; ties break in roster order for stability.
-        best = max(PROVIDERS, key=lambda p: (len(scores.get(p, [])), -PROVIDERS.index(p)))
+        # Highest weighted score wins; ties break in roster order.
+        best = max(PROVIDERS, key=lambda p: (weights.get(p, 0), -PROVIDERS.index(p)))
         hits = tuple(scores[best])
         reason = (
             f"命中关键词「{'、'.join(hits)}」，属于{ROLES[best]}，"

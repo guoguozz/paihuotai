@@ -36,3 +36,17 @@ class TestAssign(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StructuralSignalTests(unittest.TestCase):
+    def test_code_fence_goes_to_deepseek(self):
+        result = assign("看看这段 ```\nprint(1)\n```")
+        self.assertEqual(result.provider, "deepseek")
+
+    def test_negated_keyword_is_ignored(self):
+        result = assign("这不是代码问题，帮我写个标题")
+        self.assertEqual(result.provider, "doubao")
+
+    def test_long_text_bonus_gemini(self):
+        result = assign("分析" + "内容" * 500)
+        self.assertEqual(result.provider, "gemini")
