@@ -1,4 +1,6 @@
-"""Provider adapters for Gemini, DeepSeek and Doubao (Volcengine Ark).
+"""Provider adapters for Gemini, DeepSeek, Doubao (Volcengine Ark)
+and Antigravity (the local ``agy`` CLI, no API key — it uses the
+signed-in Google AI Pro / Antigravity account).
 
 API keys are read from environment variables only — never from files,
 arguments or the task queue:
@@ -15,6 +17,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -27,12 +31,15 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
     "deepseek": {"fast": "deepseek-flash", "deep": "deepseek-v4-pro"},
     # Doubao currently ships one verified text model for both tiers.
     "doubao": {"fast": "doubao-seed-2-2-turbo-261215", "deep": "doubao-seed-2-2-turbo-261215"},
+    # Antigravity tiers map to `agy --effort`, not a model name.
+    "antigravity": {"fast": "agy (effort=low)", "deep": "agy (effort=high)"},
 }
 
 KEY_ENV_VARS: dict[str, tuple[str, ...]] = {
     "gemini": ("GEMINI_API_KEY",),
     "deepseek": ("DEEPSEEK_API_KEY",),
     "doubao": ("DOUBAO_API_KEY", "ARK_API_KEY"),
+    "antigravity": (),  # local CLI login, no API key
 }
 
 SYSTEM_PROMPT = "你是派活台团队的一员。请直接完成用户派给你的任务，回答简洁、可用。"
@@ -78,6 +85,8 @@ def build_request(
     require_key: bool = True,
 ) -> RequestSpec:
     """Build the HTTP request for a provider without sending it."""
+    if provider == "antigravity":
+        raise ProviderError("Antigravity 走本地 agy CLI，没有 HTTP 请求；请用 call_provider")
     model = model_for(provider, tier, env)
     key = api_key_for(provider, env) if require_key else ""
     json_headers = {"Content-Type": "application/json"}
@@ -132,6 +141,45 @@ def parse_response(provider: str, data: dict[str, Any]) -> str:
         raise ProviderError(f"{provider} 返回了无法解析的响应: {str(data)[:300]}") from exc
 
 
+def call_antigravity(
+    prompt: str,
+    tier: str = "fast",
+    env: Mapping[str, str] | None = None,
+    timeout: float = 660.0,
+) -> tuple[str, str]:
+    """Run one task through the local Antigravity CLI (`agy -p`).
+
+    The binary is ``PAIHUOTAI_ANTIGRAVITY_BIN`` or ``agy`` on PATH; the
+    working directory is ``PAIHUOTAI_ANTIGRAVITY_WORKDIR`` or the current
+    directory. No permission-skipping flags are passed: agy keeps its own
+    approval behaviour, so scope the workdir to somewhere safe to edit.
+    """
+    env = os.environ if env is None else env
+    binary = env.get("PAIHUOTAI_ANTIGRAVITY_BIN") or shutil.which("agy")
+    if not binary:
+        raise ProviderError(
+            "找不到 Antigravity CLI（agy）：请先安装并登录，"
+            "或设置 PAIHUOTAI_ANTIGRAVITY_BIN 指向 agy 可执行文件")
+    effort = "high" if tier == "deep" else "low"
+    try:
+        proc = subprocess.run(
+            [binary, "-p", prompt, "--effort", effort],
+            capture_output=True, text=True, timeout=timeout,
+            cwd=env.get("PAIHUOTAI_ANTIGRAVITY_WORKDIR") or None,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ProviderError(f"Antigravity 超时（{timeout:.0f} 秒）未完成") from exc
+    except OSError as exc:
+        raise ProviderError(f"无法运行 Antigravity CLI: {exc}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:500]
+        raise ProviderError(f"Antigravity CLI 退出码 {proc.returncode}: {detail}")
+    reply = proc.stdout.strip()
+    if not reply:
+        raise ProviderError("Antigravity 没有返回内容")
+    return reply, model_for("antigravity", tier, env)
+
+
 def call_provider(
     provider: str,
     prompt: str,
@@ -140,6 +188,9 @@ def call_provider(
     timeout: float = 120.0,
 ) -> tuple[str, str]:
     """Send the task to a provider. Returns (reply_text, model_used)."""
+    if provider == "antigravity":
+        return call_antigravity(prompt, tier, env,
+                                timeout=max(timeout, 660.0))
     spec = build_request(provider, prompt, tier, env)
     request = urllib.request.Request(
         spec.url,

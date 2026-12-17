@@ -89,3 +89,39 @@ class TestCallProviderMocked(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAntigravityProvider(unittest.TestCase):
+    def test_no_api_key_needed_and_effort_tiers(self):
+        self.assertEqual(model_for("antigravity", "fast", {}), "agy (effort=low)")
+        self.assertEqual(model_for("antigravity", "deep", {}), "agy (effort=high)")
+
+    def test_build_request_rejected_for_cli_provider(self):
+        with self.assertRaises(ProviderError):
+            build_request("antigravity", "你好", env={})
+
+    def test_call_antigravity_mocked_subprocess(self):
+        completed = mock.Mock(returncode=0, stdout="  完成  \n", stderr="")
+        with mock.patch.object(providers.subprocess, "run", return_value=completed) as run:
+            reply, model = providers.call_antigravity(
+                "改文件", "deep", env={"PAIHUOTAI_ANTIGRAVITY_BIN": "/fake/agy"})
+        self.assertEqual(reply, "完成")
+        self.assertEqual(model, "agy (effort=high)")
+        argv = run.call_args[0][0]
+        self.assertEqual(argv[:3], ["/fake/agy", "-p", "改文件"])
+        self.assertIn("high", argv)
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+
+    def test_call_antigravity_missing_binary(self):
+        with mock.patch.object(providers.shutil, "which", return_value=None):
+            with self.assertRaises(ProviderError) as ctx:
+                providers.call_antigravity("改文件", env={})
+        self.assertIn("agy", str(ctx.exception))
+
+    def test_call_antigravity_nonzero_exit(self):
+        completed = mock.Mock(returncode=1, stdout="", stderr="not signed in")
+        with mock.patch.object(providers.subprocess, "run", return_value=completed):
+            with self.assertRaises(ProviderError) as ctx:
+                providers.call_antigravity(
+                    "改文件", env={"PAIHUOTAI_ANTIGRAVITY_BIN": "/fake/agy"})
+        self.assertIn("not signed in", str(ctx.exception))

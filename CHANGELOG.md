@@ -3,6 +3,14 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的格式，
 版本号遵循语义化版本。
 
+## [未发布]
+
+### 新增
+
+- 第四位成员 Antigravity：通过本地 `agy` CLI 接活（不用 API Key，走登录账号的订阅额度），快速 / 深度档对应 `--effort low|high`；装了 `agy` 时，「改文件 / 跑测试」这类真动手的活会自动派给它，没装则自动跳过。不传任何跳过权限的开关，工作目录可用 `PAIHUOTAI_ANTIGRAVITY_WORKDIR` 限定。
+- GitHub Actions CI：每次 push / PR 在 Python 3.10–3.13 上跑全部测试。
+- Issue 模板（Bug 报告 / 功能建议）。
+
 ## [0.1.0] - 2026-12-16
 
 ### 新增

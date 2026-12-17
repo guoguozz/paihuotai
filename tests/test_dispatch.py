@@ -50,3 +50,24 @@ class StructuralSignalTests(unittest.TestCase):
     def test_long_text_bonus_gemini(self):
         result = assign("分析" + "内容" * 500)
         self.assertEqual(result.provider, "gemini")
+
+
+class AntigravityRoutingTests(unittest.TestCase):
+    def test_hands_on_task_goes_to_antigravity_when_agy_present(self):
+        from unittest import mock
+        from paihuotai import dispatch
+        with mock.patch.object(dispatch, "_antigravity_available", return_value=True):
+            result = assign("帮我改这个项目的代码，改完跑测试")
+        self.assertEqual(result.provider, "antigravity")
+
+    def test_hands_on_task_skips_antigravity_without_agy(self):
+        from unittest import mock
+        from paihuotai import dispatch
+        with mock.patch.object(dispatch, "_antigravity_available", return_value=False):
+            result = assign("帮我改这个项目的代码，改完跑测试")
+        self.assertNotEqual(result.provider, "antigravity")
+
+    def test_explicit_antigravity_assignment(self):
+        result = assign("随便什么活", to="antigravity")
+        self.assertEqual(result.provider, "antigravity")
+        self.assertIn("Antigravity", result.reason)

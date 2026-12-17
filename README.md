@@ -1,5 +1,7 @@
 # 派活台 Paihuotai
 
+[![tests](https://github.com/guoguozz/paihuotai/actions/workflows/tests.yml/badge.svg)](https://github.com/guoguozz/paihuotai/actions/workflows/tests.yml)
+
 > 派对活，出好活。把对的任务交给对的 AI。
 >
 > An AI task dispatcher that assigns work to the right model based on its strengths, with a built-in queue to track progress.
@@ -18,11 +20,12 @@
 | Gemini | 深度分析 / 长文 | 调研、报告、长文档总结、竞品分析 |
 | DeepSeek | 推理 / 代码 | 写代码、调试、算法、数学推理 |
 | 豆包 | 陪聊 / 文案 / 画图创意（文字） | 标题文案、创意点子、日常聊天、画图提示词 |
+| Antigravity | 编程智能体 / 真动手 | 直接改文件、跑命令、修仓库（本地 `agy` CLI，不用 API Key） |
 
 ## 功能
 
 - **自动分派**：透明的关键词启发式打分，并打印分派理由（命中了哪些词、为什么派给它），不为路由额外花一次模型调用。
-- **点名指派**：`--to gemini|deepseek|doubao` 直接指定成员。
+- **点名指派**：`--to gemini|deepseek|doubao|antigravity` 直接指定成员。
 - **快速 / 深度档**：`--tier fast|deep` 在每家的快模型与强模型之间切换。
 - **任务队列**：本地 JSON 存储，支持 `list` / `show`（查看并复制结果）/ `retry`（重试并关联原任务）/ `delete`。
 - **今日统计**：`stats` 显示今日派活总数、进行中 / 完成 / 失败分布和各成员接活数。
@@ -35,6 +38,7 @@
 - **Gemini**：在 [Google AI Studio](https://aistudio.google.com/apikey) 创建 API Key。
 - **DeepSeek**：在 [DeepSeek 开放平台](https://platform.deepseek.com) 创建 API Key（预付费余额计费）。
 - **豆包**：在 [火山方舟控制台](https://console.volcengine.com/ark) 创建 API Key，并到「开通管理」激活要用的豆包模型服务。
+- **Antigravity**：不用 API Key。安装官方 Antigravity CLI（`agy`）并登录你的 Google 账号即可，走订阅额度；派活台通过子进程调用它。
 
 ### 2. 设置环境变量
 
@@ -60,6 +64,9 @@ python -m paihuotai dispatch "帮我做一份竞品分析报告" --tier deep
 # 点名指派
 python -m paihuotai dispatch "聊聊周末去哪玩" --to doubao
 
+# 真动手的活派给 Antigravity（改文件 / 跑测试）；装了 agy 时自动分派也会选它
+python -m paihuotai dispatch "帮我改这个项目的代码，改完跑测试" --to antigravity
+
 # 队列与统计
 python -m paihuotai list
 python -m paihuotai show <任务ID>
@@ -77,6 +84,8 @@ python -m paihuotai stats
 ```bash
 export PAIHUOTAI_GEMINI_MODEL_DEEP="你账号可用的模型名"
 export PAIHUOTAI_DEEPSEEK_MODEL_FAST="deepseek-flash"
+export PAIHUOTAI_ANTIGRAVITY_BIN="$HOME/.local/bin/agy"  # agy 不在 PATH 时指定
+# export PAIHUOTAI_ANTIGRAVITY_WORKDIR="$HOME/my-project"  # Antigravity 的工作目录（默认当前目录）
 export PAIHUOTAI_TASKS_FILE="$HOME/.paihuotai/tasks.json"  # 队列文件位置（此为默认值）
 ```
 
@@ -87,7 +96,7 @@ export PAIHUOTAI_TASKS_FILE="$HOME/.paihuotai/tasks.json"  # 队列文件位置�
 ```text
 paihuotai/
 ├── dispatch.py    # 自动分派：关键词启发式 + 理由生成（纯函数，易测试）
-├── providers.py   # 三家适配器：构造请求 / 解析响应，Key 只读环境变量
+├── providers.py   # 四家适配器：三家 HTTP API + Antigravity 本地 CLI，Key 只读环境变量
 ├── store.py       # 本地 JSON 任务队列（原子写入）、统计
 └── cli.py         # argparse CLI：dispatch / list / show / retry / delete / stats
 tests/             # unittest + mock，不真调 API
@@ -106,7 +115,7 @@ tests/             # unittest + mock，不真调 API
 - [ ] 豆包出图：把「画图创意」从文字提示词升级为直接生成图片
 - [ ] 更聪明的分派：可配置关键词表 / 可选的模型路由模式
 - [ ] 流式输出与多轮对话任务
-- [ ] 更多 provider 适配
+- [x] 更多 provider 适配（Antigravity 本地 CLI 已接入）
 
 ## 参与贡献
 

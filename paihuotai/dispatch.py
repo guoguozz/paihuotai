@@ -8,23 +8,35 @@ keywords matched. No model call is spent on routing.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
+import shutil
 
-PROVIDERS = ("gemini", "deepseek", "doubao")
+PROVIDERS = ("gemini", "deepseek", "doubao", "antigravity")
 
 DISPLAY_NAMES = {
     "gemini": "Gemini",
     "deepseek": "DeepSeek",
     "doubao": "豆包",
+    "antigravity": "Antigravity",
 }
 
 ROLES = {
     "gemini": "深度分析 / 长文",
     "deepseek": "推理 / 代码",
     "doubao": "陪聊 / 文案 / 画图创意（文字）",
+    "antigravity": "编程智能体 / 真动手改文件跑命令",
 }
 
 # Keyword lists are intentionally short and easy to audit or extend.
 KEYWORDS: dict[str, tuple[str, ...]] = {
+    # Hands-on work only: Antigravity actually edits files / runs commands,
+    # unlike DeepSeek which returns code text. Auto-routing to it requires
+    # the local `agy` CLI (see _antigravity_available).
+    "antigravity": (
+        "改文件", "修改文件", "改代码", "改这个项目", "跑测试", "运行测试",
+        "建个文件", "创建文件", "部署", "修好这个仓库", "在工作区",
+        "edit the file", "run the tests", "fix the repo",
+    ),
     "deepseek": (
         "代码", "编程", "bug", "报错", "调试", "算法", "数学", "推理",
         "证明", "逻辑题", "函数", "脚本报错", "sql", "python", "javascript",
@@ -41,6 +53,10 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
         "slogan", "copywriting",
     ),
 }
+
+
+def _antigravity_available() -> bool:
+    return bool(os.environ.get("PAIHUOTAI_ANTIGRAVITY_BIN") or shutil.which("agy"))
 
 
 @dataclass(frozen=True)
@@ -62,6 +78,8 @@ def assign(task: str, to: str = "auto", tier: str = "fast") -> Assignment:
     scores: dict[str, list[str]] = {}
     weights: dict[str, float] = {}
     for provider, words in KEYWORDS.items():
+        if provider == "antigravity" and not _antigravity_available():
+            continue
         hits = []
         for word in words:
             idx = text.find(word.lower())
