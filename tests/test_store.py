@@ -1,3 +1,5 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +43,19 @@ class TestTaskStore(unittest.TestCase):
         self.assertEqual(stats["today_by_status"]["completed"], 1)
         self.assertEqual(stats["today_by_provider"]["gemini"], 1)
         self.assertEqual(stats["all_time_total"], 2)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions only")
+    def test_save_is_owner_only_and_leaves_no_temp_file(self):
+        self.store.add({"prompt": "敏感任务", "provider": "gemini"})
+        mode = stat.S_IMODE(self.store.path.stat().st_mode)
+        self.assertEqual(mode, 0o600)
+        leftovers = [p.name for p in self.store.path.parent.iterdir()
+                     if p.name != "tasks.json"]
+        self.assertEqual(leftovers, [])
+        # Re-saving over a loosened file tightens it again.
+        os.chmod(self.store.path, 0o644)
+        self.store.save(self.store.load())
+        self.assertEqual(stat.S_IMODE(self.store.path.stat().st_mode), 0o600)
 
     def test_missing_file_is_empty_queue(self):
         self.assertEqual(self.store.load(), [])

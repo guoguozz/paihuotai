@@ -38,7 +38,7 @@
 - **Gemini**：在 [Google AI Studio](https://aistudio.google.com/apikey) 创建 API Key。
 - **DeepSeek**：在 [DeepSeek 开放平台](https://platform.deepseek.com) 创建 API Key（预付费余额计费）。
 - **豆包**：在 [火山方舟控制台](https://console.volcengine.com/ark) 创建 API Key，并到「开通管理」激活要用的豆包模型服务。
-- **Antigravity**：不用 API Key。安装官方 Antigravity CLI（`agy`）并登录你的 Google 账号即可，走订阅额度；派活台通过子进程调用它。
+- **Antigravity**：不用 API Key。安装官方 Antigravity CLI（`agy`，需支持 stream-json 输入的版本）并登录你的 Google 账号即可，走订阅额度；派活台通过子进程调用它，任务文本经 stdin 传入、不进命令行参数。
 
 ### 2. 设置环境变量
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import stat
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,10 +45,29 @@ class TaskStore:
         return data if isinstance(data, list) else []
 
     def save(self, tasks: list[dict[str, Any]]) -> None:
+        # The queue holds task text and results, so keep it owner-only
+        # (0600) where the platform supports it. The temp file gets an
+        # unpredictable name in the same directory (mkstemp creates it
+        # 0600 and O_EXCL), then atomically replaces the queue file.
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(tasks, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=self.path.parent, prefix=".tasks-", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(tasks, ensure_ascii=False, indent=2))
+            try:
+                os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass  # e.g. Windows: permissions are best-effort
+            tmp.replace(self.path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        try:
+            os.chmod(self.path, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
 
     def add(self, task: dict[str, Any]) -> dict[str, Any]:
         tasks = self.load()

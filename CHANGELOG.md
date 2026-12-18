@@ -5,6 +5,13 @@
 
 ## [未发布]
 
+### 安全
+
+- 安全加固五项：Gemini 模型名拼 URL 前做百分号编码；provider 错误信息
+  截断并脱敏后再进任务队列；`tasks.json` 以 0600 权限、不可预测临时名
+  原子写入；Antigravity 任务文本改走 stdin（stream-json），不再出现在
+  进程列表；CI 的 GitHub Actions 锁到完整 commit SHA。
+
 ### 新增
 
 - 第四位成员 Antigravity：通过本地 `agy` CLI 接活（不用 API Key，走登录账号的订阅额度），快速 / 深度档对应 `--effort low|high`；装了 `agy` 时，「改文件 / 跑测试」这类真动手的活会自动派给它，没装则自动跳过。不传任何跳过权限的开关，工作目录可用 `PAIHUOTAI_ANTIGRAVITY_WORKDIR` 限定。

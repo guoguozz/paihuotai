@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -47,6 +49,43 @@ SYSTEM_PROMPT = "你是派活台团队的一员。请直接完成用户派给你
 
 class ProviderError(RuntimeError):
     pass
+
+
+# Error details end up in the local task queue, so keep them short and
+# scrub anything that looks like a credential a provider might echo back.
+_SECRET_PATTERNS = (
+    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]+"), r"\1[redacted]"),
+    (re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|authorization)"
+                r"(\s*[:=]\s*)\S+"), r"\1\2[redacted]"),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}\b"), "[redacted]"),
+    (re.compile(r"\bsk-[0-9A-Za-z\-_]{10,}\b"), "[redacted]"),
+    (re.compile(r"\b[A-Za-z0-9_\-]{40,}\b"), "[redacted]"),
+)
+
+
+def safe_error_detail(text: str, limit: int = 200) -> str:
+    """Short, credential-scrubbed summary of a provider error body."""
+    detail = " ".join(str(text).split())
+    for pattern, replacement in _SECRET_PATTERNS:
+        detail = pattern.sub(replacement, detail)
+    if len(detail) > limit:
+        detail = detail[:limit].rstrip() + "…"
+    return detail
+
+
+def _http_error_detail(body: str) -> str:
+    """Prefer the structured error message over the raw response body."""
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, TypeError):
+        return safe_error_detail(body)
+    message = None
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            message = error.get("message") or error.get("status")
+        message = message or data.get("message")
+    return safe_error_detail(str(message)) if message else safe_error_detail(body)
 
 
 @dataclass(frozen=True)
@@ -92,9 +131,13 @@ def build_request(
     json_headers = {"Content-Type": "application/json"}
 
     if provider == "gemini":
+        # The model name comes from an env var and lands in the URL path:
+        # percent-encode everything outside the unreserved set (safe="")
+        # so "/", "?", "#" etc. cannot reshape the request path. Normal
+        # model names (letters, digits, "-", ".") pass through unchanged.
         url = (
             "https://generativelanguage.googleapis.com/v1beta/"
-            f"models/{model}:generateContent"
+            f"models/{urllib.parse.quote(model, safe='')}:generateContent"
         )
         headers = {**json_headers, "x-goog-api-key": key}
         payload = {
@@ -138,7 +181,11 @@ def parse_response(provider: str, data: dict[str, Any]) -> str:
         # DeepSeek and Doubao both use the OpenAI chat shape.
         return str(data["choices"][0]["message"]["content"]).strip()
     except (KeyError, IndexError, TypeError) as exc:
-        raise ProviderError(f"{provider} 返回了无法解析的响应: {str(data)[:300]}") from exc
+        # Don't dump the body (it lands in the task queue); top-level keys
+        # are enough to diagnose a shape change.
+        keys = ", ".join(sorted(data)) if isinstance(data, dict) else type(data).__name__
+        raise ProviderError(
+            f"{provider} 返回了无法解析的响应（顶层字段: {keys}）") from exc
 
 
 def call_antigravity(
@@ -147,7 +194,13 @@ def call_antigravity(
     env: Mapping[str, str] | None = None,
     timeout: float = 660.0,
 ) -> tuple[str, str]:
-    """Run one task through the local Antigravity CLI (`agy -p`).
+    """Run one task through the local Antigravity CLI.
+
+    The prompt is sent over stdin using agy's stream-json print mode
+    (``--input-format stream-json --output-format stream-json``), never
+    as a command-line argument, so task text does not show up in the
+    local process list. This needs an agy build with stream-json input
+    support (verified against ``agy --help`` on 1.5.x).
 
     The binary is ``PAIHUOTAI_ANTIGRAVITY_BIN`` or ``agy`` on PATH; the
     working directory is ``PAIHUOTAI_ANTIGRAVITY_WORKDIR`` or the current
@@ -161,9 +214,15 @@ def call_antigravity(
             "找不到 Antigravity CLI（agy）：请先安装并登录，"
             "或设置 PAIHUOTAI_ANTIGRAVITY_BIN 指向 agy 可执行文件")
     effort = "high" if tier == "deep" else "low"
+    stdin_payload = json.dumps(
+        {"event": "user", "message": {"role": "user", "content": prompt}},
+        ensure_ascii=False,
+    ) + "\n"
     try:
         proc = subprocess.run(
-            [binary, "-p", prompt, "--effort", effort],
+            [binary, "--input-format", "stream-json",
+             "--output-format", "stream-json", "--effort", effort],
+            input=stdin_payload,
             capture_output=True, text=True, timeout=timeout,
             cwd=env.get("PAIHUOTAI_ANTIGRAVITY_WORKDIR") or None,
         )
@@ -171,13 +230,44 @@ def call_antigravity(
         raise ProviderError(f"Antigravity 超时（{timeout:.0f} 秒）未完成") from exc
     except OSError as exc:
         raise ProviderError(f"无法运行 Antigravity CLI: {exc}") from exc
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[:500]
-        raise ProviderError(f"Antigravity CLI 退出码 {proc.returncode}: {detail}")
-    reply = proc.stdout.strip()
+    reply, stream_error = _parse_agy_stream(proc.stdout or "")
+    if proc.returncode != 0 or stream_error:
+        detail = safe_error_detail(
+            stream_error or proc.stderr or "（无错误输出）")
+        raise ProviderError(
+            f"Antigravity CLI 退出码 {proc.returncode}: {detail}")
     if not reply:
         raise ProviderError("Antigravity 没有返回内容")
     return reply, model_for("antigravity", tier, env)
+
+
+def _parse_agy_stream(stdout: str) -> tuple[str, str]:
+    """Extract (reply, error) from agy stream-json NDJSON output.
+
+    The terminal ``result`` event carries ``response`` on success and
+    ``error`` on failure; earlier ``init`` / ``step_update`` events are
+    progress noise for a one-shot task.
+    """
+    reply = ""
+    error = ""
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or event.get("event") != "result":
+            continue
+        payload = event.get("result")
+        if not isinstance(payload, dict):
+            payload = event
+        if payload.get("response"):
+            reply = str(payload["response"]).strip()
+        if payload.get("error"):
+            error = str(payload["error"])
+    return reply, error
 
 
 def call_provider(
@@ -202,8 +292,10 @@ def call_provider(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:500]
-        raise ProviderError(f"{provider} API 返回 HTTP {exc.code}: {body}") from exc
+        body = exc.read().decode("utf-8", errors="replace")
+        raise ProviderError(
+            f"{provider} API 返回 HTTP {exc.code}: {_http_error_detail(body)}"
+        ) from exc
     except urllib.error.URLError as exc:
         raise ProviderError(f"无法连接 {provider} API: {exc.reason}") from exc
     return parse_response(provider, data), spec.model
